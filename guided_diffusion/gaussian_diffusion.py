@@ -8,7 +8,7 @@ from tqdm.auto import tqdm
 
 from util.img_utils import clear_color
 
-from .posterior_mean_variance import get_mean_processor, get_var_processor
+from .posterior_mean_variance import get_mean_processor, get_var_processor, to_grayscale
 
 __SAMPLER__ = {}
 
@@ -35,8 +35,9 @@ def create_sampler(sampler,
                    dynamic_threshold,
                    clip_denoised,
                    rescale_timesteps,
-                   timestep_respacing=""):
-    
+                   timestep_respacing="",
+                   grayscale=False):
+
     sampler = get_sampler(name=sampler)
     
     betas = get_named_beta_schedule(noise_schedule, steps)
@@ -48,8 +49,9 @@ def create_sampler(sampler,
                    model_mean_type=model_mean_type,
                    model_var_type=model_var_type,
                    dynamic_threshold=dynamic_threshold,
-                   clip_denoised=clip_denoised, 
-                   rescale_timesteps=rescale_timesteps)
+                   clip_denoised=clip_denoised,
+                   rescale_timesteps=rescale_timesteps,
+                   grayscale=grayscale)
 
 
 class GaussianDiffusion:
@@ -59,7 +61,8 @@ class GaussianDiffusion:
                  model_var_type,
                  dynamic_threshold,
                  clip_denoised,
-                 rescale_timesteps
+                 rescale_timesteps,
+                 grayscale=False
                  ):
 
         # use float64 for accuracy.
@@ -105,7 +108,8 @@ class GaussianDiffusion:
         self.mean_processor = get_mean_processor(model_mean_type,
                                                  betas=betas,
                                                  dynamic_threshold=dynamic_threshold,
-                                                 clip_denoised=clip_denoised)    
+                                                 clip_denoised=clip_denoised,
+                                                 grayscale=grayscale)
     
         self.var_processor = get_var_processor(model_var_type,
                                                betas=betas)
@@ -203,7 +207,10 @@ class GaussianDiffusion:
                     file_path = os.path.join(save_root, f"progress/x_{str(idx).zfill(4)}.png")
                     plt.imsave(file_path, clear_color(img))
 
-        return img       
+        if self.mean_processor.grayscale:
+            img = to_grayscale(img)
+
+        return img
         
     def p_sample(self, model, x, t):
         raise NotImplementedError

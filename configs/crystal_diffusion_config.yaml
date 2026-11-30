@@ -7,6 +7,10 @@ model_mean_type: epsilon
 model_var_type: fixed_small
 dynamic_threshold: False
 clip_denoised: True
+# Enforce all steps to operate in grayscale (R=G=B) domain. Ensures that the prior
+# does not introduce random color artifacts by mapping the output to the mean of all
+# channels.
+grayscale: True
 rescale_timesteps: False
 # Lower this (e.g. "100") for faster sampling during development.
 timestep_respacing: 1000

@@ -24,18 +24,27 @@ def get_mean_processor(name: str, **kwargs):
         raise NameError(f"Name {name} is not defined.") 
     return __MODEL_MEAN_PROCESSOR__[name](**kwargs)
 
+def to_grayscale(x):
+    """Map image to grayscale (R=G=B) while keeping dimensions unchanged"""
+    return x.mean(dim=1, keepdim=True).expand_as(x)
+
+
 class MeanProcessor(ABC):
     """Predict x_start and calculate mean value"""
     @abstractmethod
-    def __init__(self, betas, dynamic_threshold, clip_denoised):
+    def __init__(self, betas, dynamic_threshold, clip_denoised,
+                 grayscale=False):
         self.dynamic_threshold = dynamic_threshold
         self.clip_denoised = clip_denoised
+        self.grayscale = grayscale
 
     @abstractmethod
     def get_mean_and_xstart(self, x, t, model_output):
         pass
 
     def process_xstart(self, x):
+        if self.grayscale:
+            x = to_grayscale(x)
         if self.dynamic_threshold:
             x = dynamic_thresholding(x, s=0.95)
         if self.clip_denoised:
@@ -44,15 +53,16 @@ class MeanProcessor(ABC):
 
 @register_mean_processor(name='previous_x')
 class PreviousXMeanProcessor(MeanProcessor):
-    def __init__(self, betas, dynamic_threshold, clip_denoised):
-        super().__init__(betas, dynamic_threshold, clip_denoised)
+    def __init__(self, betas, dynamic_threshold, clip_denoised,
+                 grayscale=False):
+        super().__init__(betas, dynamic_threshold, clip_denoised, grayscale)
         alphas = 1.0 - betas
         alphas_cumprod = np.cumprod(alphas, axis=0)
         alphas_cumprod_prev = np.append(1.0, alphas_cumprod[:-1])
 
         self.posterior_mean_coef1 = betas * np.sqrt(alphas_cumprod_prev) / (1.0-alphas_cumprod)
         self.posterior_mean_coef2 = (1.0 - alphas_cumprod_prev) * np.sqrt(alphas) / (1.0 - alphas_cumprod)
-    
+
     def predict_xstart(self, x_t, t, x_prev):
         coef1 = extract_and_expand(1.0/self.posterior_mean_coef1, t, x_t)
         coef2 = extract_and_expand(self.posterior_mean_coef2/self.posterior_mean_coef1, t, x_t)
@@ -65,8 +75,9 @@ class PreviousXMeanProcessor(MeanProcessor):
 
 @register_mean_processor(name='start_x')
 class StartXMeanProcessor(MeanProcessor):
-    def __init__(self, betas, dynamic_threshold, clip_denoised):
-        super().__init__(betas, dynamic_threshold, clip_denoised)
+    def __init__(self, betas, dynamic_threshold, clip_denoised,
+                 grayscale=False):
+        super().__init__(betas, dynamic_threshold, clip_denoised, grayscale)
         alphas = 1.0 - betas
         alphas_cumprod = np.cumprod(alphas, axis=0)
         alphas_cumprod_prev = np.append(1.0, alphas_cumprod[:-1])
@@ -93,12 +104,13 @@ class StartXMeanProcessor(MeanProcessor):
 
 @register_mean_processor(name='epsilon')
 class EpsilonXMeanProcessor(MeanProcessor):
-    def __init__(self, betas, dynamic_threshold, clip_denoised):
-        super().__init__(betas, dynamic_threshold, clip_denoised)
+    def __init__(self, betas, dynamic_threshold, clip_denoised,
+                 grayscale=False):
+        super().__init__(betas, dynamic_threshold, clip_denoised, grayscale)
         alphas = 1.0 - betas
         alphas_cumprod = np.cumprod(alphas, axis=0)
         alphas_cumprod_prev = np.append(1.0, alphas_cumprod[:-1])
-        
+
         self.sqrt_recip_alphas_cumprod = np.sqrt(1.0 / alphas_cumprod)
         self.sqrt_recipm1_alphas_cumprod = np.sqrt(1.0 / alphas_cumprod - 1)
         self.posterior_mean_coef1 = betas * np.sqrt(alphas_cumprod_prev) / (1.0-alphas_cumprod)

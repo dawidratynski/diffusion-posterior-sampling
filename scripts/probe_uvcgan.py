@@ -106,10 +106,12 @@ def check_raw_range(op):
     if raw is None:
         print('  skipped: not wrapped in UnitRangeAdapter')
         return True
-    x = torch.rand(2, 3, SIZE, SIZE).to(op.device)
+    in_ch = getattr(op.generator, 'in_channels', 3)
+    x = torch.rand(2, in_ch, SIZE, SIZE).to(op.device)
     with torch.no_grad():
         y = raw(x)
-    print(f'  raw output in [{y.min():.3f}, {y.max():.3f}]')
+    print(f'  raw input {tuple(x.shape)}, output {tuple(y.shape)} '
+          f'in [{y.min():.3f}, {y.max():.3f}]')
     if y.min() < -1e-3 or y.max() > 1 + 1e-3:
         print('  WARNING: raw output leaves [0, 1], so the generator is not')
         print('  sigmoid-terminated and UnitRangeAdapter is the wrong conversion.')
