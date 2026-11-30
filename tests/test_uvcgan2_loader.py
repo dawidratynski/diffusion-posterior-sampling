@@ -68,16 +68,26 @@ def fake_uvcgan2(monkeypatch):
     return state
 
 
-def _config(first="synth", second="real"):
+def _config(first="synth", second="real", channels=3, transform_test=None):
     """config.json as uvcgan2 writes it: datasets in training order."""
     import json
-    return json.dumps({"loss": "lsgan", "data": {"datasets": [
-        {"dataset": {"name": "cyclegan", "domain": first}},
-        {"dataset": {"name": "cyclegan", "domain": second}}]}})
+    return json.dumps({
+        "loss": "lsgan", 
+        "data": {
+            "datasets": [
+                {
+                    "dataset": {"name": "cyclegan", "domain": d},
+                    "shape": [channels, 160, 160], 
+                    "transform_test": transform_test
+                }
+                for d in (first, second)
+            ]}
+        }
+    )
 
 
-def model_dir(tmp_path, final=True, first="synth", second="real"):
-    (tmp_path / "config.json").write_text(_config(first, second))
+def model_dir(tmp_path, final=True, first="synth", second="real", channels=3, transform_test=None):
+    (tmp_path / "config.json").write_text(_config(first, second, channels, transform_test))
     if final:
         for d in ("ab", "ba"):
             (tmp_path / f"net_gen_{d}.pth").write_bytes(b"")
