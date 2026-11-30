@@ -79,19 +79,29 @@ class UnitRangeAdapter(nn.Module):
     pipeline reads as dark, and nothing would fail: CycleGanOperator's range
     check (|x| <= 1.5) passes [0, 1] values. The map is affine, so it keeps the
     generator differentiable, which DPS requires.
+
+    Channels: For backwards compatibility and usage of external libraries, the
+    pipeline uses standard 3-channel RGB images. When using a 1-channel model,
+    ensure input and output are resized correctly to match this convention.
     '''
 
-    def __init__(self, generator: nn.Module, source: str = ''):
+    def __init__(self, generator: nn.Module, source: str = '',
+                 in_channels: int = 3, out_channels: int = 3):
         super().__init__()
         self.generator = generator
         self.source = source  # human-readable provenance, printed by the probe
+        self.in_channels = in_channels
+        self.out_channels = out_channels
 
     def forward(self, x):
-        # Range conversion ONLY. The trained generator must be used exactly as
-        # trained (the comparison is standard DPS + UVCGAN vs UVCGAN), so no
-        # other input processing -- e.g. projecting channels to gray -- belongs
-        # here.
-        return self.generator((x + 1.0) / 2.0) * 2.0 - 1.0
+        # Range and input/output shape conversion
+        pipeline_channels = x.shape[1]
+        if self.in_channels == 1:
+            x = x.mean(dim=1, keepdim=True)
+        y = self.generator((x + 1.0) / 2.0) * 2.0 - 1.0 # Range conversion [0,1] : [-1,1]
+        if self.out_channels == 1:
+            y = y.expand(-1, pipeline_channels, -1, -1)
+        return y
 
 
 def _uvcgan2_generator_for(path: str, direction: str):
@@ -121,6 +131,39 @@ def _uvcgan2_generator_for(path: str, direction: str):
                          f'{direction} is the model\'s gen_{flipped}')
     return direction, (f'domain names {domains} not recognised in config.json;'
                        ' ASSUMING domain a = synth')
+
+
+_UVCGAN_ALLOWED_TRANSFORMS = {'grayscale', 'Grayscale', 'resize', 'Resize',
+                     'center-crop', 'CenterCrop'}
+
+def _check_uvcgan2_channels(path: str, model_direction: str) -> tuple[int, int]:
+    """
+    Extracts UVCGAN model's input and output channels from config. 
+    Checks if the model uses only supported transformations, raises otherwise.
+    """
+
+    import json
+    import os
+    with open(os.path.join(path, 'config.json')) as fh:
+        datasets = json.load(fh)['data']['datasets']
+
+    # UVCGAN convention: Domain A is always first, even for B->A models.
+    src, dst = datasets if model_direction == 'ab' else datasets[::-1]
+    in_ch, out_ch = src['shape'][0], dst['shape'][0]
+
+    if in_ch not in [1,3] and out_ch not in [1,3]:
+        raise ValueError(f'{path}: unsupported channels {in_ch}->{out_ch}')
+
+    # Sanity check: Validate if there are no unexpected transforms used
+    transforms = src.get('transform_test') or []
+    transforms = transforms if isinstance(transforms, list) else [transforms]
+    
+    for t in transforms:
+        t = {'name': t} if isinstance(t, str) else t
+        if (t['name'] not in _UVCGAN_ALLOWED_TRANSFORMS):
+            raise ValueError(f'{path}: Unexpected transform {t}')
+    
+    return in_ch, out_ch
 
 
 def _drop_unknown_model_args(config):
@@ -193,6 +236,7 @@ def load_uvcgan2(direction: str, path: str, epoch: int | None = None,
     # `direction` is the pipeline's (ab = synth->real); `model_dir` is the
     # name of the uvcgan2 generator that implements it in THIS model.
     model_dir, dir_note = _uvcgan2_generator_for(path, direction)
+    in_ch, out_ch = _check_uvcgan2_channels(path, model_dir)
 
     args = Args.load(path)
     dropped = _drop_unknown_model_args(args.config)
@@ -234,7 +278,10 @@ def load_uvcgan2(direction: str, path: str, epoch: int | None = None,
     if dropped:
         source += (f' [ignored training-only model_args unknown to the '
                    f'installed uvcgan2: {dropped}]')
-    return UnitRangeAdapter(gens[name], source=f'{name}, {source}')
+    if (in_ch, out_ch) != (3, 3):
+        source += (f' [{in_ch}->{out_ch}-channel model')
+    return UnitRangeAdapter(gens[name], source=f'{name}, {source}',
+                            in_channels=in_ch, out_channels=out_ch)
 
 
 @register_loader('cyclegan_resnet')
